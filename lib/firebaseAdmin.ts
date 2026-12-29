@@ -10,8 +10,8 @@ function getServiceAccount() {
     try {
       const raw = JSON.parse(serviceAccountJson);
       // Accept both snake_case and camelCase keys
-      let projectId = raw.project_id || raw.projectId;
-      let clientEmail = raw.client_email || raw.clientEmail;
+      const projectId = raw.project_id || raw.projectId;
+      const clientEmail = raw.client_email || raw.clientEmail;
       let privateKey = raw.private_key || raw.privateKey;
       if (typeof privateKey === "string") {
         // Normalize escaped newlines
@@ -53,9 +53,9 @@ export function getAdminApp(): App {
     const svc = getServiceAccount();
     adminApp = initializeApp({
       credential: cert({
-        projectId: (svc as any).projectId,
-        clientEmail: (svc as any).clientEmail,
-        privateKey: (svc as any).privateKey,
+        projectId: svc.projectId,
+        clientEmail: svc.clientEmail,
+        privateKey: svc.privateKey,
       }),
     });
   } else {

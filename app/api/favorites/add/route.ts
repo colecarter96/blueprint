@@ -35,8 +35,8 @@ export async function POST(req: NextRequest) {
 
     await col.add({ videoId, createdAt: new Date() });
     return NextResponse.json({ ok: true, count: count + 1 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Server error" }, { status: 500 });
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Server error" }, { status: 500 });
   }
 }
 
