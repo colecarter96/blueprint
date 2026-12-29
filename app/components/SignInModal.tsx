@@ -22,6 +22,8 @@ export default function SignInModal({ open, onClose }: Props) {
   const [showConfirm, setShowConfirm] = useState(false);
   const [emailKnown, setEmailKnown] = useState<boolean | null>(null);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
 
   // Detect whether email already has sign-in methods
   useEffect(() => {
@@ -61,6 +63,44 @@ export default function SignInModal({ open, onClose }: Props) {
       setError(msg);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSignupAndUpgrade = async () => {
+    setUpgradeBusy(true);
+    setUpgradeError(null);
+    try {
+      if (mode !== "signup") {
+        setUpgradeError("Switch to sign up to upgrade with account creation");
+        return;
+      }
+      if (!email || !password || password !== confirm) {
+        setUpgradeError("Fill email, password, and confirm correctly");
+        return;
+      }
+      await signUpWithEmail(email, password);
+      // Ensure token
+      const idToken = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/stripe/create-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        setUpgradeError(e?.error || 'Checkout creation failed');
+        return;
+      }
+      const j = await res.json();
+      if (j?.url) {
+        window.location.href = j.url;
+      } else {
+        setUpgradeError('Missing checkout URL');
+      }
+    } catch (err) {
+      setUpgradeError('Failed to sign up and upgrade');
+    } finally {
+      setUpgradeBusy(false);
     }
   };
 
@@ -181,6 +221,26 @@ export default function SignInModal({ open, onClose }: Props) {
         >
           Continue with Google
         </button>
+        {/* Pro Upsell */}
+        <div className="mt-5 bg-[#222] rounded p-4">
+          <div className="text-lg font-bold mb-1">Go Pro • $7.99/mo</div>
+          <ul className="list-disc pl-5 text-sm text-gray-300 mb-3">
+            <li>Save unlimited videos</li>
+            <li>Future Pro features included</li>
+          </ul>
+          {mode === "signup" ? (
+            <button
+              onClick={handleSignupAndUpgrade}
+              disabled={upgradeBusy}
+              className="w-full bg-white text-black font-bold rounded py-2 disabled:opacity-60"
+            >
+              Create account & Upgrade
+            </button>
+          ) : (
+            <div className="text-xs text-gray-400">Switch to Sign up to upgrade right after creating your account.</div>
+          )}
+          {upgradeError && <div className="text-red-400 text-sm mt-2">{upgradeError}</div>}
+        </div>
         <div className="mt-4 text-center text-sm text-gray-400">
           {mode === "signin" ? (
             <button

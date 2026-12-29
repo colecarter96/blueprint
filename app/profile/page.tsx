@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useAuth } from "../components/AuthProvider";
-import { collection, deleteDoc, doc, getDocs, orderBy, query } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query } from "firebase/firestore";
 import { db } from "../../lib/firebaseClient";
 
 type Video = {
@@ -89,6 +89,7 @@ function InstagramLazyProfile({ video }: { video: Video }) {
 
 export default function ProfilePage() {
   const { user, loading: authLoading } = useAuth();
+  const [pro, setPro] = useState<boolean>(false);
   const [favorites, setFavorites] = useState<{ id: string; videoId: string }[]>([]);
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,6 +99,11 @@ export default function ProfilePage() {
     if (!user) return;
     const load = async () => {
       setLoading(true);
+      // Load subscription state
+      try {
+        const u = await getDoc(doc(db, `users/${user.uid}`));
+        setPro(!!u.data()?.pro);
+      } catch {}
       // Read user's favorites: users/{uid}/favorites where docId arbitrary, store { videoId, createdAt }
       const q = query(collection(db, `users/${user.uid}/favorites`), orderBy("createdAt", "desc"));
       const snap = await getDocs(q);
@@ -200,7 +206,46 @@ export default function ProfilePage() {
       <div className="px-6 py-6">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">{user.displayName || user.email?.split("@")[0] || "Profile"}</h1>
-        <span className="text-gray-400">{favorites.length} saved</span>
+        <div className="flex items-center gap-3">
+          <span className="text-gray-400">{favorites.length} saved</span>
+          <span className={`px-2 py-1 rounded text-xs font-semibold ${pro ? 'bg-green-600 text-white' : 'bg-gray-600 text-white'}`}>{pro ? 'Pro' : 'Free'}</span>
+          {pro ? (
+            <button
+              onClick={async () => {
+                try {
+                  const idToken = await (await import('../../lib/firebaseClient')).auth.currentUser?.getIdToken();
+                  const res = await fetch('/api/stripe/portal', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+                  });
+                  const j = await res.json();
+                  if (j?.url) window.location.href = j.url;
+                } catch {}
+              }}
+              className="px-3 py-1 text-sm rounded border border-white text-white hover:bg-white hover:text-black transition"
+            >
+              Manage subscription
+            </button>
+          ) : (
+            <button
+              onClick={async () => {
+                try {
+                  const idToken = await (await import('../../lib/firebaseClient')).auth.currentUser?.getIdToken();
+                  const res = await fetch('/api/stripe/create-checkout', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+                    body: JSON.stringify({}),
+                  });
+                  const j = await res.json();
+                  if (j?.url) window.location.href = j.url;
+                } catch {}
+              }}
+              className="px-3 py-1 text-sm rounded border border-white text-white hover:bg-white hover:text-black transition"
+            >
+              Upgrade to Pro
+            </button>
+          )}
+        </div>
       </div>
 
       {loading ? (
