@@ -2,9 +2,35 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { db } from "../lib/firebaseClient";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { auth } from "../lib/firebaseClient";
 import { useAuth } from "./components/AuthProvider";
+import UpgradeModal from "./components/UpgradeModal";
+function GlobalUpgradeModal({ open, onClose, setError }: { open: boolean; onClose: () => void; setError: (m: string|null)=>void }) {
+  const redirect = async () => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const create = await fetch('/api/stripe/create-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({}),
+      });
+      if (!create.ok) {
+        const e = await create.json().catch(() => ({}));
+        setError(e?.error || 'Checkout creation failed');
+        return;
+      }
+      const j = await create.json();
+      if (j?.url) {
+        window.location.href = j.url;
+      } else {
+        setError('Missing checkout URL');
+      }
+    } catch {
+      setError('Unexpected error creating checkout');
+    }
+  };
+  return <UpgradeModal open={open} onClose={onClose} onUpgrade={redirect} />;
+}
 
 // Client-only Auth button component
 const AuthEntry = dynamic(() => import('./components/AuthButton'), { ssr: false });
@@ -12,6 +38,7 @@ const AuthEntry = dynamic(() => import('./components/AuthButton'), { ssr: false 
 function AddToBlueprintButton({ videoId }: { videoId: string }) {
   const [adding, setAdding] = useState(false);
   const { user } = useAuth();
+  // Use global modal via window event; no local modal state here
 
   const onAdd = async () => {
     if (!user) {
@@ -20,24 +47,41 @@ function AddToBlueprintButton({ videoId }: { videoId: string }) {
     }
     try {
       setAdding(true);
-      await addDoc(collection(db, `users/${user.uid}/favorites`), {
-        videoId,
-        createdAt: serverTimestamp(),
+      const idToken = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/favorites/add', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ videoId }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.code === 'LIMIT_REACHED') {
+          const evt = new CustomEvent('open-upgrade-modal');
+          window.dispatchEvent(evt);
+        } else {
+          alert(data?.error || 'Failed to add');
+        }
+        return;
+      }
     } finally {
       setAdding(false);
     }
   };
 
   return (
-    <button
-      onClick={onAdd}
-      disabled={adding}
-      className="px-2 py-0 border border-white rounded text-white text-lg md:text-xl hover:bg-white hover:text-black disabled:opacity-60"
-      title="Add to your blueprint"
-    >
-      +
-    </button>
+    <>
+      <button
+        onClick={onAdd}
+        disabled={adding}
+        className="px-2 py-0 border border-white rounded text-white text-lg md:text-xl hover:bg-white hover:text-black disabled:opacity-60"
+        title="Add to your blueprint"
+      >
+        +
+      </button>
+    </>
   );
 }
 
@@ -225,6 +269,8 @@ export default function Home() {
   const [mobileFilterGroup, setMobileFilterGroup] = useState<string | null>(null);
   const [orientationFilter, setOrientationFilter] = useState<"all" | "vertical" | "horizontal">("all");
   const [globalLoading, setGlobalLoading] = useState(false);
+  const [showUpgrade, setShowUpgrade] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
   // Mobile-only pagination
   const MOBILE_BATCH = 10;
   const [mobileVisibleCount, setMobileVisibleCount] = useState<number>(MOBILE_BATCH);
@@ -250,6 +296,13 @@ export default function Home() {
       }
     } catch {}
   }, [searchQuery]);
+
+  // Global event to open upgrade modal
+  useEffect(() => {
+    const handler = () => setShowUpgrade(true);
+    window.addEventListener('open-upgrade-modal', handler as EventListener);
+    return () => window.removeEventListener('open-upgrade-modal', handler as EventListener);
+  }, []);
 
   // Reset mobile visible count when the filtered set changes
   useEffect(() => {
@@ -1051,7 +1104,7 @@ export default function Home() {
         <div className="flex-1 flex justify-center">
           {isMdUp && <SearchBar />}
         </div>
-        {/* Orientation Toggle + Auth */}
+        {/* Orientation Toggle + Upgrade + Auth */}
         <div className="flex items-center gap-2">
           <div className="flex bg-[#1a1a1a] rounded-lg p-1">
             <button
@@ -1085,6 +1138,17 @@ export default function Home() {
               Horizontal
             </button>
           </div>
+          {/* Upgrade to Pro (always visible; modal handles auth/limit) */}
+          <button
+            onClick={() => {
+              // Open upgrade modal directly
+              const evt = new CustomEvent('open-upgrade-modal');
+              window.dispatchEvent(evt);
+            }}
+            className="ml-3 px-3 py-1 text-sm rounded border border-white text-white hover:bg-white hover:text-black transition"
+          >
+            Upgrade to Pro
+          </button>
           {/* Auth Button */}
           <div className="ml-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1093,6 +1157,8 @@ export default function Home() {
           </div>
         </div>
       </header>
+      {/* Global Upgrade Modal */}
+      <GlobalUpgradeModal setError={setUpgradeError} open={showUpgrade} onClose={() => setShowUpgrade(false)} />
       {!isMdUp && (
         <div className="flex justify-center mb-4">
           <SearchBar />
